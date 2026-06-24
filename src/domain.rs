@@ -2,14 +2,14 @@
 //!
 //! A [`Policy`] is the typed projection of a governance rule (the Node-era prototype authored
 //! these as `policies/<id>.json`; here they live on the SHARED estate store). Persistence rides
-//! the [`apps_core::ToNode`]/[`apps_core::FromNode`] seam: a policy becomes a
-//! `Node(kind = NodeKind::Other(`[`POLICY`](apps_core::POLICY)`))` whose every field is encoded
+//! the [`wicked_apps_core::ToNode`]/[`wicked_apps_core::FromNode`] seam: a policy becomes a
+//! `Node(kind = NodeKind::Other(`[`POLICY`](wicked_apps_core::POLICY)`))` whose every field is encoded
 //! into `Node.metadata`, keyed by the stable synthetic symbol `wicked-apps synthetic policy/<id>:`.
 //!
 //! Ported from `wicked-governance/lib/{store,decide}.mjs` — same effect/severity vocabulary, same
 //! `trigger.contains` regex semantics, same field set.
 
-use apps_core::{
+use wicked_apps_core::{
     synthetic_symbol, FromNode, Language, Location, Node, NodeKind, Span, ToNode, POLICY,
     SYMBOL_SCHEME,
 };

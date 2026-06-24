@@ -8,17 +8,17 @@ A Rust crate that stores policies and records deterministic conformance decision
 |---------|---------------|-------|
 | The `Policy` model + its estate-`Node` projection | **owns** | `domain.rs` (`Policy`/`Effect`/`Severity`/`Trigger`, `ToNode`/`FromNode`) |
 | The deterministic decision engine (select → decide → conform) | **owns** | `engine.rs` |
-| `ConformanceClaim` / `Decision` wire types, the `synthetic_symbol` keying, the bus `emit` seam, the node-kind constants (`POLICY`, `CONFORMANCE_CLAIM`) | **reuses** | `apps-core` |
+| `ConformanceClaim` / `Decision` wire types, the `synthetic_symbol` keying, the bus `emit` seam, the node-kind constants (`POLICY`, `CONFORMANCE_CLAIM`) | **reuses** | `wicked-apps-core` |
 | `Node` / `Edge` / `NodeKind` / `EdgeKind::Governs`, the `SqliteStore` + `GraphStore`/`GraphRead` traits, `SymbolQuery` | **reuses** | `wicked-estate-core` / `wicked-estate-store` |
 
 Governance keeps **no storage of its own** — both policies and conformance claims are ordinary nodes on the shared estate graph. There is no second database, no JSON ledger, no bespoke index.
 
 ## Data model on the estate store
 
-Everything persists through the `apps-core` `ToNode`/`FromNode` seam; the whole struct is serialized into `Node.metadata` (one bag, lossless round-trip), keyed by a stable `Symbol::synthetic`.
+Everything persists through the `wicked-apps-core` `ToNode`/`FromNode` seam; the whole struct is serialized into `Node.metadata` (one bag, lossless round-trip), keyed by a stable `Symbol::synthetic`.
 
-- **`Policy`** → `Node(kind = NodeKind::Other(apps_core::POLICY))` — `POLICY == "policy"`. Keyed by `synthetic_symbol(POLICY, &policy.id)`; every field (`id`, `kind`, `applies_to`, `effect`, `trigger`, `obligations`, `criteria`, `severity`, `rule`) lives in metadata. The node `name` is the policy id (human-addressable, not load-bearing).
-- **recorded conformance** → `Node(kind = NodeKind::Other(apps_core::CONFORMANCE_CLAIM))` — `CONFORMANCE_CLAIM == "conformance_claim"`. Keyed by `synthetic_symbol(CONFORMANCE_CLAIM, &claim.claim_id)`; the full `ConformanceClaim` is the metadata.
+- **`Policy`** → `Node(kind = NodeKind::Other(wicked_apps_core::POLICY))` — `POLICY == "policy"`. Keyed by `synthetic_symbol(POLICY, &policy.id)`; every field (`id`, `kind`, `applies_to`, `effect`, `trigger`, `obligations`, `criteria`, `severity`, `rule`) lives in metadata. The node `name` is the policy id (human-addressable, not load-bearing).
+- **recorded conformance** → `Node(kind = NodeKind::Other(wicked_apps_core::CONFORMANCE_CLAIM))` — `CONFORMANCE_CLAIM == "conformance_claim"`. Keyed by `synthetic_symbol(CONFORMANCE_CLAIM, &claim.claim_id)`; the full `ConformanceClaim` is the metadata.
 - **the link** → one native **`EdgeKind::Governs`** edge per participating policy, `policy → claim` (source = the governing policy symbol, target = the claim symbol). The claim node **is** the evidence on the shared graph (see ADR-0001).
 
 ## Modules
@@ -46,4 +46,4 @@ cargo test                                   # unit + round-trip + deny-dominate
 cargo clippy --all-targets -- -D warnings
 ```
 
-The decision engine depends only on `regex` (trigger matching) and `sha2` (context fingerprint + claim id); persistence and the bus seam come from `apps-core` + `wicked-estate`.
+The decision engine depends only on `regex` (trigger matching) and `sha2` (context fingerprint + claim id); persistence and the bus seam come from `wicked-apps-core` + `wicked-estate`.

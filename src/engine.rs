@@ -1,7 +1,7 @@
 //! The governance evaluation loop on the SHARED estate store: register → SELECT → DECIDE → conform.
 //!
 //! Ported from the Node prototype `lib/{select,decide,store,evidence-port}.mjs` (ARCHITECTURE §2),
-//! re-grounded on `apps-core` + the estate graph:
+//! re-grounded on `wicked-apps-core` + the estate graph:
 //!
 //! - **register_policy** — upsert the policy [`Node`] via the batch write path.
 //! - **SELECT** — the index-only fast lane: load `Other(POLICY)` nodes and keep those whose
@@ -13,19 +13,19 @@
 //!   COARSE fire-and-forget `wicked.governance.conformance_recorded` event (counts/ids only).
 //!
 //! Divergence from the prototype (faithful, documented): `evaluated_at` is Unix-seconds (`i64`, the
-//! `apps_core::ConformanceClaim` field type) rather than the prototype's ISO-8601 string; the claim
+//! `wicked_apps_core::ConformanceClaim` field type) rather than the prototype's ISO-8601 string; the claim
 //! id is a sha256 of `(scope, phase, decision, evaluated_context_ref)` — the same re-derivable
 //! recipe as decide.mjs, but full 64-hex (no slice) for collision headroom.
 
-use apps_core::{
+use wicked_apps_core::{
     emit::{emit_event, EmitEvent},
     synthetic_symbol, ConformanceClaim, Decision, Edge, EdgeKind, FromNode, GraphRead, GraphStore,
     Language, Location, Node, NodeKind, ResolutionTier, Span, SymbolId, ToNode, CONFORMANCE_CLAIM,
     POLICY, SYMBOL_SCHEME,
 };
 use sha2::{Digest, Sha256};
-// `SymbolQuery` is not re-exported by apps-core; pull it straight from estate-core (this crate
-// already depends on wicked-estate-core). apps-core owns the domain seam, not every query type.
+// `SymbolQuery` is not re-exported by wicked-apps-core; pull it straight from estate-core (this crate
+// already depends on wicked-estate-core). wicked-apps-core owns the domain seam, not every query type.
 use wicked_estate_core::SymbolQuery;
 
 use crate::domain::{Effect, Policy, Trigger};
@@ -34,9 +34,9 @@ use crate::domain::{Effect, Policy, Trigger};
 pub const EVALUATOR_IDENTITY: &str = "wicked-governance@0.1.0";
 
 /// The coarse bus event emitted by [`conform`]. The build brief specifies this exact literal
-/// (`wicked.governance.conformance_recorded`). NOTE: it is NOT the apps-core catalog constant
+/// (`wicked.governance.conformance_recorded`). NOTE: it is NOT the wicked-apps-core catalog constant
 /// `EV_CONFORMANCE_RECORDED` (= `"wicked.conformance.recorded"`); the brief's literal wins here and
-/// is grammar-valid per `apps_core::validate_event_type`. Documented divergence (see crate notes).
+/// is grammar-valid per `wicked_apps_core::validate_event_type`. Documented divergence (see crate notes).
 pub const EV_CONFORMANCE_RECORDED_LITERAL: &str = "wicked.governance.conformance_recorded";
 
 /// The resolver-id recorded on the policy→claim governance edge (estate requires `resolved_by`).

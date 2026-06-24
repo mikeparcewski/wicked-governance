@@ -1,7 +1,7 @@
 //! wicked-governance — semantic governance on the shared wicked-estate store.
 //!
 //! The deterministic governance loop (ARCHITECTURE §2), ported from the Node prototype
-//! (`lib/{select,decide,store,evidence-port}.mjs`) onto the verified `apps-core` estate API:
+//! (`lib/{select,decide,store,evidence-port}.mjs`) onto the verified `wicked-apps-core` estate API:
 //!
 //! ```text
 //!   register_policy ─► [Node Other(POLICY)]            (shared estate store)
@@ -10,18 +10,18 @@
 //! ```
 //!
 //! ## Estate mapping
-//! - A [`Policy`] persists as `Node(kind = NodeKind::Other(`[`POLICY`](apps_core::POLICY)`))`, keyed
+//! - A [`Policy`] persists as `Node(kind = NodeKind::Other(`[`POLICY`](wicked_apps_core::POLICY)`))`, keyed
 //!   by `Symbol::synthetic("wicked-apps", "policy/<id>")`, every field encoded in `Node.metadata`.
-//! - A recorded [`apps_core::ConformanceClaim`] persists as `Node(Other(`[`CONFORMANCE_CLAIM`](apps_core::CONFORMANCE_CLAIM)`))`
-//!   plus one `policy → claim` [`apps_core::EdgeKind::Governs`] edge per participating policy.
+//! - A recorded [`wicked_apps_core::ConformanceClaim`] persists as `Node(Other(`[`CONFORMANCE_CLAIM`](wicked_apps_core::CONFORMANCE_CLAIM)`))`
+//!   plus one `policy → claim` [`wicked_apps_core::EdgeKind::Governs`] edge per participating policy.
 //! - The claim node IS the evidence on the shared graph (the prototype's wicked-vault EvidencePort
 //!   is out of scope for this crate; `conform` records the durable node + a coarse fire-and-forget
 //!   event, never the evaluated context payload).
 //!
 //! ## Determinism
-//! DECIDE makes NO model call: triggered [`Effect::Deny`] ⇒ [`apps_core::Decision::Deny`] (deny
+//! DECIDE makes NO model call: triggered [`Effect::Deny`] ⇒ [`wicked_apps_core::Decision::Deny`] (deny
 //! DOMINATES); triggered [`Effect::AllowWithConditions`] ⇒ union obligations; else
-//! [`apps_core::Decision::Allow`]. Same context ⇒ same claim (re-derivable, attestable — ADR-0003).
+//! [`wicked_apps_core::Decision::Allow`]. Same context ⇒ same claim (re-derivable, attestable — ADR-0003).
 
 mod domain;
 mod engine;
@@ -33,7 +33,7 @@ pub use engine::{
 };
 
 // Re-export the claim wire type so callers program against one path.
-pub use apps_core::{ConformanceClaim, Decision};
+pub use wicked_apps_core::{ConformanceClaim, Decision};
 
 /// Crate identity smoke.
 pub fn health() -> &'static str {
@@ -43,7 +43,7 @@ pub fn health() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apps_core::{EdgeKind, FromNode, GraphRead, NodeKind, SqliteStore, ToNode};
+    use wicked_apps_core::{EdgeKind, FromNode, GraphRead, NodeKind, SqliteStore, ToNode};
 
     fn deny_policy() -> Policy {
         Policy {
@@ -93,7 +93,7 @@ mod tests {
             .expect("get_node ok")
             .expect("policy node present after register");
         // The persisted node carries the POLICY kind.
-        assert_eq!(fetched.kind, NodeKind::Other(apps_core::POLICY.to_string()));
+        assert_eq!(fetched.kind, NodeKind::Other(wicked_apps_core::POLICY.to_string()));
 
         let recovered = Policy::from_node(&fetched).expect("from_node ok");
         assert_eq!(
@@ -101,7 +101,7 @@ mod tests {
             "Policy must survive the Node round-trip through SqliteStore"
         );
         // The synthetic symbol is the deterministic id we constructed.
-        assert_eq!(symbol, apps_core::synthetic_symbol(apps_core::POLICY, "pol-deny-secrets"));
+        assert_eq!(symbol, wicked_apps_core::synthetic_symbol(wicked_apps_core::POLICY, "pol-deny-secrets"));
     }
 
     /// deny-dominates: a triggered deny + a competing triggered allow_with_conditions ⇒ Deny.
@@ -158,8 +158,8 @@ mod tests {
         // a real bus / writing under HOME during the test).
         let spool = std::env::temp_dir().join(format!("wg-conform-emit-{}.ndjson", std::process::id()));
         unsafe {
-            std::env::set_var(apps_core::emit::EMIT_PROGRAM_ENV, "wicked-bus-absent-xyzzy-9000");
-            std::env::set_var(apps_core::emit::DEADLETTER_ENV, &spool);
+            std::env::set_var(wicked_apps_core::emit::EMIT_PROGRAM_ENV, "wicked-bus-absent-xyzzy-9000");
+            std::env::set_var(wicked_apps_core::emit::DEADLETTER_ENV, &spool);
         }
 
         let mut store = SqliteStore::in_memory().expect("open in-memory store");
@@ -180,14 +180,14 @@ mod tests {
             .expect("claim node present after conform");
         assert_eq!(
             claim_node.kind,
-            NodeKind::Other(apps_core::CONFORMANCE_CLAIM.to_string())
+            NodeKind::Other(wicked_apps_core::CONFORMANCE_CLAIM.to_string())
         );
         let recovered = claim_from_node(&claim_node).expect("claim_from_node ok");
         assert_eq!(recovered.decision, Decision::Deny);
         assert_eq!(recovered, claim, "the recorded claim round-trips");
 
         // A Governs edge links policy → claim (source = policy, target = claim).
-        let policy_sym = apps_core::synthetic_symbol(apps_core::POLICY, &policy.id);
+        let policy_sym = wicked_apps_core::synthetic_symbol(wicked_apps_core::POLICY, &policy.id);
         let edges = store
             .neighbors(&policy_sym, wicked_estate_core::Direction::Dependencies)
             .expect("neighbors ok");
@@ -202,8 +202,8 @@ mod tests {
         );
 
         unsafe {
-            std::env::remove_var(apps_core::emit::EMIT_PROGRAM_ENV);
-            std::env::remove_var(apps_core::emit::DEADLETTER_ENV);
+            std::env::remove_var(wicked_apps_core::emit::EMIT_PROGRAM_ENV);
+            std::env::remove_var(wicked_apps_core::emit::DEADLETTER_ENV);
         }
         let _ = std::fs::remove_file(&spool);
     }

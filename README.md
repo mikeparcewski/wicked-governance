@@ -16,7 +16,7 @@ __      _(_) ___| | _____  __| |       __ _  _____   _____ _ __ _ __   __ _ _ __
 - **SELECT** by `applies_to(phase)` (index-only fast lane); **DECIDE** is deterministic — **deny dominates**, no model on the hot path, so the same context yields the same `ConformanceClaim` (re-derivable, attestable).
 - The claim is the evidence on the shared graph; `conform` records it + a coarse fire-and-forget event.
 
-`ConformanceClaim`/`Decision` come from [`apps-core`](../apps-core) (governance produces them; orchestration/agent consume them). See [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`docs/adr/`](docs/adr/).
+`ConformanceClaim`/`Decision` come from [`wicked-apps-core`](../wicked-apps-core) (governance produces them; orchestration/agent consume them). See [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`docs/adr/`](docs/adr/).
 
 ## Build
 ```sh
