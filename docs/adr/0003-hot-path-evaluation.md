@@ -1,5 +1,7 @@
 # ADR-0003 — Evaluation is deterministic and runs on a cheap fast lane
 
+> **Status: Implemented (2026-06-24)** — deterministic, no model on the decision path.
+
 **Status:** Accepted (design). **Date:** 2026-06-23.
 
 ## Context

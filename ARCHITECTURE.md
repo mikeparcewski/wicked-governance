@@ -1,90 +1,49 @@
 # wicked-governance — Architecture
 
-**Status:** design. Shared contracts in [`docs/REUSE-MAP.md`](docs/REUSE-MAP.md); decisions in [`docs/adr/`](docs/adr/).
+A Rust crate that stores policies and records deterministic conformance decisions on the **shared `wicked-estate` graph store** — no model on the decision path, so the same context always yields the same `ConformanceClaim`.
 
-wicked-governance is a Node agent-tool (mirrors `wicked-brain` / `wicked-testing`). It owns **selection + decision + the conformance-ledger seam**. It reuses the collection for storage and `wicked-vault` for evidence. The discipline: *store rules as knowledge, select by semantics, decide deterministically, prove with delegated evidence.*
+## What it owns vs reuses
 
-## 1. What it owns vs. reuses
+| Concern | Owns / Reuses | Where |
+|---------|---------------|-------|
+| The `Policy` model + its estate-`Node` projection | **owns** | `domain.rs` (`Policy`/`Effect`/`Severity`/`Trigger`, `ToNode`/`FromNode`) |
+| The deterministic decision engine (select → decide → conform) | **owns** | `engine.rs` |
+| `ConformanceClaim` / `Decision` wire types, the `synthetic_symbol` keying, the bus `emit` seam, the node-kind constants (`POLICY`, `CONFORMANCE_CLAIM`) | **reuses** | `apps-core` |
+| `Node` / `Edge` / `NodeKind` / `EdgeKind::Governs`, the `SqliteStore` + `GraphStore`/`GraphRead` traits, `SymbolQuery` | **reuses** | `wicked-estate-core` / `wicked-estate-store` |
 
-| Concern | Owner | Where |
-|--------|-------|-------|
-| Policy bodies, typed relations (`refines`/`supersedes`/`applies-to`) | **reuse** | `wicked-knowledge` |
-| Policy efficacy / "did this rule help" (salience, decay) | **reuse** | `wicked-memory` |
-| "code/plan node X is governed by policy Y" cross-edges | **reuse** | `wicked-overlay` (`about` edges) |
-| **Decision index** (fast lookup: phase/applies-to → candidate policies) | **own** | local SQLite |
-| **Decision engine** (allow/deny/obligations from selected policies) | **own** | `lib/decide.mjs` |
-| **Conformance ledger seam** (claim → evidence adapter) | **own (seam)** | `lib/evidence-port.mjs` |
-| Tamper-evident evidence, attestation, contracts | **reuse** | `wicked-vault` (default adapter) |
+Governance keeps **no storage of its own** — both policies and conformance claims are ordinary nodes on the shared estate graph. There is no second database, no JSON ledger, no bespoke index.
 
-Governance stores **no policy text of its own** — it writes policies into knowledge and keeps only a derived **decision index** (a cache/projection) for hot-path selection. The index is rebuildable from knowledge; if it's lost, governance still works (slower). This is the "don't build a third storage layer" rule from the reuse map.
+## Data model on the estate store
 
-## 2. The evaluation loop
+Everything persists through the `apps-core` `ToNode`/`FromNode` seam; the whole struct is serialized into `Node.metadata` (one bag, lossless round-trip), keyed by a stable `Symbol::synthetic`.
 
-```
-        register                       evaluate (hot path)                conform
-  rule ──────────► knowledge      context ──► SELECT ──► DECIDE ──► claim ──► EvidencePort ──► vault
-                   + overlay        (plan/      │          │                    │
-                   + index          task/    candidates  allow/deny/        record→verify→attest
-                                    toolcall)  (cheap)   obligations           →cross-check
-```
+- **`Policy`** → `Node(kind = NodeKind::Other(apps_core::POLICY))` — `POLICY == "policy"`. Keyed by `synthetic_symbol(POLICY, &policy.id)`; every field (`id`, `kind`, `applies_to`, `effect`, `trigger`, `obligations`, `criteria`, `severity`, `rule`) lives in metadata. The node `name` is the policy id (human-addressable, not load-bearing).
+- **recorded conformance** → `Node(kind = NodeKind::Other(apps_core::CONFORMANCE_CLAIM))` — `CONFORMANCE_CLAIM == "conformance_claim"`. Keyed by `synthetic_symbol(CONFORMANCE_CLAIM, &claim.claim_id)`; the full `ConformanceClaim` is the metadata.
+- **the link** → one native **`EdgeKind::Governs`** edge per participating policy, `policy → claim` (source = the governing policy symbol, target = the claim symbol). The claim node **is** the evidence on the shared graph (see ADR-0001).
 
-1. **SELECT** — given `{scope, phase, context}`, find candidate policies. Three signals, fused:
-   - `applies-to` exact match on phase/tool (index lookup — microseconds).
-   - `wicked-overlay` `about` edges from the context's code/plan nodes (recall a policy from a code seed with zero lexical overlap — the differentiator).
-   - `wicked-memory` recall for similar past contexts (rrf_fuse).
-   Bounded result set, ranked, with confidence + provenance per candidate.
-2. **DECIDE** — deterministic engine over selected policies: precedence by `severity` then `refines`/`supersedes` graph; `deny` dominates; otherwise `allow` with merged `obligations`. No model call on the hot path — the decision is reproducible (ADR-0003).
-3. **OBLIGATE** — return `obligations[]` the caller must satisfy (`redact:token`, `require:human-approval`). A pre-tool **hook** can enforce; a **skill** caller is told.
-4. **CONFORM** — emit a `ConformanceClaim` (shape in reuse map §3.1). The policy text is the **frozen `criteria`**; the evaluation trace is the **payload**. Hand to the EvidencePort → vault records it; later, an independent agent attests it (evaluator ≠ governance).
+## Modules
 
-## 3. Storage (owned: the decision index + ledger pointers)
+- **`domain.rs`** — the governance vocabulary and its projection. `Policy`, `Effect` (`Deny` / `AllowWithConditions` / `Allow`), `Severity` (`High` / `Medium` / `Low`, with `rank()` for precedence), `Trigger` (`contains: Option<String>`, a regex over the canonical context JSON; `None` ⇒ always fires once phase-selected). Implements `ToNode` + `FromNode` for the lossless `Node` round-trip.
+- **`engine.rs`** — the evaluation loop: `register_policy`, `select`, `decide`, `conform`, plus the claim ↔ node projection (`claim_symbol` / `claim_to_node` / `claim_from_node`) and the `EVALUATOR_IDENTITY` / `EV_CONFORMANCE_RECORDED_LITERAL` constants.
 
-Local SQLite, dual-write JSON-first (degrade to json-only), `PRAGMA user_version` migrations — the collection convention.
+## The evaluation loop
 
-```sql
--- policies: a thin projection of knowledge (source of truth = wicked-knowledge)
-policy_index(policy_id TEXT PK, kind TEXT, severity TEXT, applies_to TEXT,
-             knowledge_ref TEXT, criteria TEXT, confidence REAL, provenance TEXT,
-             updated_at TEXT, deleted INT DEFAULT 0)
-CREATE INDEX idx_applies ON policy_index(applies_to);
-CREATE INDEX idx_kind ON policy_index(kind);
-
--- conformance: pointers into the evidence adapter, never the evidence itself
-conformance(claim_id TEXT PK, scope TEXT, phase TEXT, decision TEXT,
-            policy_ids TEXT, obligations TEXT, evidence_id TEXT,
-            evidence_adapter TEXT, evaluated_at TEXT, evaluator_identity TEXT)
-CREATE INDEX idx_conf_scope_phase ON conformance(scope, phase);
-
--- meta
-meta(k TEXT PK, v TEXT)   -- schema_version, index_built_from (knowledge digest)
+```text
+  register_policy ─► Node(Other("policy"))                          (shared estate store)
+  SELECT ─► by applies_to(phase) ─► DECIDE ─► ConformanceClaim ─► CONFORM ─► Node + Governs edge
+            (index-only, no model)   (deterministic, deny-dominates)          (+ coarse fire-and-forget event)
 ```
 
-`policy_index.criteria` and `knowledge_ref` mean a verifier can always recover the authoritative policy from knowledge; the index is a cache, not a fork.
+1. **`register_policy(store, policy)`** — upsert the policy node (`begin_batch → upsert_nodes → commit_batch`). Idempotent: re-registering the same id overwrites it on its stable synthetic symbol.
+2. **SELECT (`select`)** — the index-only fast lane. A `SymbolQuery { kinds: [Other(POLICY)] }` loads only policy nodes, then retains those whose `applies_to` includes the phase. No FTS, no traversal, no model; returned in deterministic id order. (`scope` and `context` are accepted for signature parity; the fast lane keys on `phase` only — overlay/memory enrichment is a future slow lane, ADR-0002.)
+3. **DECIDE (`decide`)** — deterministic, **no model on the hot path**. Triggers are evaluated against the canonical context JSON (a bad regex fails *closed* — no fire); fired policies are ordered by precedence (severity desc, then id asc). **Deny dominates**: any fired `Effect::Deny` ⇒ `Decision::Deny` (and obligations are *not* collected); otherwise the obligations of every fired `Effect::AllowWithConditions` are unioned ⇒ `Decision::AllowWithConditions`, else `Decision::Allow`. The `claim_id` is a sha256 of `(scope, phase, decision, evaluated_context_ref)` — same inputs ⇒ same claim, so it is re-derivable and attestable (ADR-0003).
+4. **CONFORM (`conform`)** — upsert the claim node + one `policy → claim` `Governs` edge per `policy_id` in a single batch, then emit a **coarse, fire-and-forget** `wicked.governance.conformance_recorded` event (claim id, scope, phase, decision, policy/obligation *counts* only — never the evaluated context payload). A bus failure must not fail the recording; the durable record is the committed claim node.
 
-## 4. Surface — skills, agents, hooks
+## Build
 
-**Skills** (`skills/<skill>/SKILL.md`), each dispatches to the CLI/engine:
-- `governance:register` — write a policy to knowledge + index + overlay edges.
-- `governance:evaluate` — the hot path; select + decide + return claim. **Token-cheap by design** (no model call).
-- `governance:conform` — record conformance via the EvidencePort.
-- `governance:review` — dispatch the independent attestation (separate agent).
-- `governance:explain` — "why did this decision happen?" — trace selected policies + precedence.
+```sh
+cargo test                                   # unit + round-trip + deny-dominates + conform-edge tests
+cargo clippy --all-targets -- -D warnings
+```
 
-**Agents** (`agents/*.md`, 3-agent isolation where judgment is involved):
-- `policy-author` — turns prose/standards into typed policies with `applies-to` + `criteria` (writer).
-- `conformance-attester` — **independent** judge; sees only the claim + evidence (criteria + trace), never governance's own reasoning, and renders `pass`/`reject`/`unclear` via the vault attest path. Evaluator ≠ creator.
-
-**Hook mode** (the "implemented as hooks within the agent" path): a `PreToolUse` hook calls `evaluate`; on `deny` it blocks, on `allow_with_conditions` it injects obligations. Same engine as the skill — one decision path, two entry points. **Engagement level governs the reaction, never whether the gate fires** (reuse map §6.4).
-
-## 5. Seams (only these touch the outside)
-
-- **EvidencePort** (`lib/evidence-port.mjs`) — `record/verify/attest/crossCheck`; default adapter = `wicked-vault`; swappable (ADR-0001).
-- **Collection client** — knowledge (register/relate), overlay (`about` edges), memory (efficacy recall). Read via their CLI/MCP; degrade gracefully if a substrate engine is absent (selection falls back to index-only).
-- **Bus** — emit `wicked.policy.registered|evaluated|violated`, `wicked.conformance.recorded`; consume `wicked.phase.ready-for-gate` to auto-evaluate at orchestration gates. Fire-and-forget.
-
-## 6. Open questions (honest)
-
-1. **Hot-path latency** (reuse map §6.1) — the dominant risk. Mitigation: index-only fast lane + async overlay/memory enrichment; benchmark gates the design. ADR-0003.
-2. **Policy conflict resolution** — precedence graph is sketched (severity + refines/supersedes); needs a worked spec + antagonist tests for cycles and equal-severity ties.
-3. **Gate precedence with orchestration** — does a `reject` conformance auto-reject a phase, or advise? Cross-team seam; resolved in orchestration's ADR (reuse map §6.5).
-4. **Substrate coupling** — selection quality depends on overlay/memory being populated. Cold-start (no edges yet) degrades to `applies-to` matching only; acceptable but must be stated to callers (honest status).
+The decision engine depends only on `regex` (trigger matching) and `sha2` (context fingerprint + claim id); persistence and the bus seam come from `apps-core` + `wicked-estate`.

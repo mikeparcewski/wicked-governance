@@ -3,6 +3,10 @@ name = "wicked-governance"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+readme = "README.md"
+repository = "https://github.com/mikeparcewski/wicked-governance"
+keywords = ["wicked", "agents", "governance", "policy", "ai"]
+categories = ["development-tools"]
 description = "Semantic governance on the shared wicked-estate store — deterministic policy evaluation (deny-dominates, no model on the hot path) + conformance recorded as estate nodes."
 
 [dependencies]

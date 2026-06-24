@@ -1,5 +1,7 @@
 # ADR-0001 — Policy and evidence are separate tools bound by a port
 
+> **Status: Amended (2026-06-24)** — shipped without the external vault adapter; the conformance Node on the shared store is the evidence. See README/ARCHITECTURE.
+
 **Status:** Accepted (design). **Date:** 2026-06-23.
 
 ## Context

@@ -1,5 +1,7 @@
 # ADR-0002 — Policies are stored as collection knowledge, not a bespoke store
 
+> **Status: Implemented (2026-06-24)** — policies as estate nodes; the overlay/memory enrichment slow-lane is future.
+
 **Status:** Accepted (design). **Date:** 2026-06-23.
 
 ## Context
