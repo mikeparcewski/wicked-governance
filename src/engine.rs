@@ -17,13 +17,13 @@
 //! id is a sha256 of `(scope, phase, decision, evaluated_context_ref)` — the same re-derivable
 //! recipe as decide.mjs, but full 64-hex (no slice) for collision headroom.
 
+use sha2::{Digest, Sha256};
 use wicked_apps_core::{
     emit::{emit_event, EmitEvent},
     synthetic_symbol, ConformanceClaim, Decision, Edge, EdgeKind, FromNode, GraphRead, GraphStore,
     Language, Location, Node, NodeKind, ResolutionTier, Span, SymbolId, ToNode, CONFORMANCE_CLAIM,
     POLICY, SYMBOL_SCHEME,
 };
-use sha2::{Digest, Sha256};
 // `SymbolQuery` is not re-exported by wicked-apps-core; pull it straight from estate-core (this crate
 // already depends on wicked-estate-core). wicked-apps-core owns the domain seam, not every query type.
 use wicked_estate_core::SymbolQuery;
@@ -193,7 +193,11 @@ pub fn decide(
     });
     let claim_id = format!(
         "{:x}",
-        Sha256::digest(serde_json::to_string(&id_seed).unwrap_or_default().as_bytes())
+        Sha256::digest(
+            serde_json::to_string(&id_seed)
+                .unwrap_or_default()
+                .as_bytes()
+        )
     );
 
     ConformanceClaim {
@@ -227,7 +231,10 @@ pub fn claim_to_node(claim: &ConformanceClaim) -> Node {
         NodeKind::Other(CONFORMANCE_CLAIM.to_string()),
         claim.claim_id.clone(),
         Language::new(SYMBOL_SCHEME),
-        Location::new(format!("{CONFORMANCE_CLAIM}/{}", claim.claim_id), Span::ZERO),
+        Location::new(
+            format!("{CONFORMANCE_CLAIM}/{}", claim.claim_id),
+            Span::ZERO,
+        ),
     );
     let value = serde_json::to_value(claim).expect("ConformanceClaim serializes to JSON");
     if let serde_json::Value::Object(map) = value {

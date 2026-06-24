@@ -9,11 +9,11 @@
 //! Ported from `wicked-governance/lib/{store,decide}.mjs` — same effect/severity vocabulary, same
 //! `trigger.contains` regex semantics, same field set.
 
+use serde::{Deserialize, Serialize};
 use wicked_apps_core::{
     synthetic_symbol, FromNode, Language, Location, Node, NodeKind, Span, ToNode, POLICY,
     SYMBOL_SCHEME,
 };
-use serde::{Deserialize, Serialize};
 
 /// The effect a policy asserts when its trigger fires. Mirrors the prototype's
 /// `"deny" | "allow_with_conditions" | "allow"` (store.mjs `VALID_EFFECTS`).

@@ -93,7 +93,10 @@ mod tests {
             .expect("get_node ok")
             .expect("policy node present after register");
         // The persisted node carries the POLICY kind.
-        assert_eq!(fetched.kind, NodeKind::Other(wicked_apps_core::POLICY.to_string()));
+        assert_eq!(
+            fetched.kind,
+            NodeKind::Other(wicked_apps_core::POLICY.to_string())
+        );
 
         let recovered = Policy::from_node(&fetched).expect("from_node ok");
         assert_eq!(
@@ -101,7 +104,10 @@ mod tests {
             "Policy must survive the Node round-trip through SqliteStore"
         );
         // The synthetic symbol is the deterministic id we constructed.
-        assert_eq!(symbol, wicked_apps_core::synthetic_symbol(wicked_apps_core::POLICY, "pol-deny-secrets"));
+        assert_eq!(
+            symbol,
+            wicked_apps_core::synthetic_symbol(wicked_apps_core::POLICY, "pol-deny-secrets")
+        );
     }
 
     /// deny-dominates: a triggered deny + a competing triggered allow_with_conditions ⇒ Deny.
@@ -126,7 +132,10 @@ mod tests {
         // Both fired policies participated; ordered by precedence (high deny first, then medium).
         assert_eq!(
             claim.policy_ids,
-            vec!["pol-deny-secrets".to_string(), "pol-allow-notify".to_string()]
+            vec![
+                "pol-deny-secrets".to_string(),
+                "pol-allow-notify".to_string()
+            ]
         );
         assert_eq!(claim.evaluator_identity, EVALUATOR_IDENTITY);
         assert!(claim.evaluated_context_ref.starts_with("sha256:"));
@@ -156,9 +165,13 @@ mod tests {
         // Keep emit hermetic: point the bus program at a guaranteed-missing command and spool any
         // dead-letter to a temp file (conform's emit is fire-and-forget; this only avoids spawning
         // a real bus / writing under HOME during the test).
-        let spool = std::env::temp_dir().join(format!("wg-conform-emit-{}.ndjson", std::process::id()));
+        let spool =
+            std::env::temp_dir().join(format!("wg-conform-emit-{}.ndjson", std::process::id()));
         unsafe {
-            std::env::set_var(wicked_apps_core::emit::EMIT_PROGRAM_ENV, "wicked-bus-absent-xyzzy-9000");
+            std::env::set_var(
+                wicked_apps_core::emit::EMIT_PROGRAM_ENV,
+                "wicked-bus-absent-xyzzy-9000",
+            );
             std::env::set_var(wicked_apps_core::emit::DEADLETTER_ENV, &spool);
         }
 
