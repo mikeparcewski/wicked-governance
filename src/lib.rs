@@ -28,8 +28,8 @@ mod engine;
 
 pub use domain::{Effect, Policy, Severity, Trigger};
 pub use engine::{
-    claim_from_node, claim_symbol, claim_to_node, conform, decide, register_policy, select,
-    EVALUATOR_IDENTITY, EV_CONFORMANCE_RECORDED_LITERAL,
+    claim_from_node, claim_symbol, claim_to_node, conform, decide, decide_as, register_policy,
+    select, EVALUATOR_IDENTITY, EV_CONFORMANCE_RECORDED_LITERAL,
 };
 
 // Re-export the claim wire type so callers program against one path.
@@ -162,16 +162,12 @@ mod tests {
     /// Governs edge links policy → claim.
     #[test]
     fn conform_persists_claim_node_and_governs_edge() {
-        // Keep emit hermetic: point the bus program at a guaranteed-missing command and spool any
-        // dead-letter to a temp file (conform's emit is fire-and-forget; this only avoids spawning
-        // a real bus / writing under HOME during the test).
+        // Keep emit hermetic: redirect the dead-letter spool to a temp file so conform's
+        // fire-and-forget emit (which falls back to the spool when ESTATE_DB_ENV is unset) does
+        // not write under HOME during the test.
         let spool =
             std::env::temp_dir().join(format!("wg-conform-emit-{}.ndjson", std::process::id()));
         unsafe {
-            std::env::set_var(
-                wicked_apps_core::emit::EMIT_PROGRAM_ENV,
-                "wicked-bus-absent-xyzzy-9000",
-            );
             std::env::set_var(wicked_apps_core::emit::DEADLETTER_ENV, &spool);
         }
 
@@ -215,7 +211,6 @@ mod tests {
         );
 
         unsafe {
-            std::env::remove_var(wicked_apps_core::emit::EMIT_PROGRAM_ENV);
             std::env::remove_var(wicked_apps_core::emit::DEADLETTER_ENV);
         }
         let _ = std::fs::remove_file(&spool);
@@ -236,5 +231,182 @@ mod tests {
             claim.policy_ids.is_empty(),
             "no policy fired, so none participated"
         );
+    }
+
+    /// decide_as stamps the custom evaluator identity onto the claim.
+    #[test]
+    fn decide_as_stamps_custom_evaluator_identity() {
+        let selected = vec![deny_policy()];
+        let context = serde_json::json!({ "phase": "build", "plan": "build the docs site" });
+        let custom_identity = "wicked-evaluator:agy";
+
+        let claim = decide_as(
+            &selected,
+            "repo:acme",
+            "build",
+            &context,
+            1_750_000_000,
+            custom_identity,
+        );
+
+        assert_eq!(
+            claim.evaluator_identity, custom_identity,
+            "decide_as must stamp the supplied evaluator identity"
+        );
+        assert_ne!(
+            claim.evaluator_identity, EVALUATOR_IDENTITY,
+            "custom identity must differ from the canonical EVALUATOR_IDENTITY"
+        );
+    }
+
+    /// decide and decide_as on identical inputs but different evaluator_identity produce different
+    /// claim_ids and can both be stored without one overwriting the other.
+    #[test]
+    fn decide_and_decide_as_produce_different_claim_ids_for_same_context() {
+        let spool =
+            std::env::temp_dir().join(format!("wg-decide-as-emit-{}.ndjson", std::process::id()));
+        unsafe {
+            std::env::set_var(wicked_apps_core::emit::DEADLETTER_ENV, &spool);
+        }
+
+        let selected = vec![deny_policy()];
+        let context = serde_json::json!({ "phase": "build", "plan": "build the docs site" });
+
+        let claim_default = decide(&selected, "repo:acme", "build", &context, 1_750_000_000);
+        let claim_custom = decide_as(
+            &selected,
+            "repo:acme",
+            "build",
+            &context,
+            1_750_000_000,
+            "wicked-evaluator:agy",
+        );
+
+        // The evaluator_identity is in the seed — different identities must produce different ids.
+        assert_ne!(
+            claim_default.claim_id, claim_custom.claim_id,
+            "different evaluator identities must produce different claim_ids"
+        );
+
+        // Both claims can be stored without collision.
+        let mut store = SqliteStore::in_memory().expect("open in-memory store");
+        conform(&mut store, &claim_default).expect("conform default");
+        conform(&mut store, &claim_custom).expect("conform custom");
+
+        // Read both back — they must exist independently.
+        let node_default = store
+            .get_node(&claim_symbol(&claim_default.claim_id))
+            .expect("get_node default ok")
+            .expect("default claim node must be present");
+        let node_custom = store
+            .get_node(&claim_symbol(&claim_custom.claim_id))
+            .expect("get_node custom ok")
+            .expect("custom claim node must be present");
+
+        let recovered_default = claim_from_node(&node_default).expect("claim_from_node default");
+        let recovered_custom = claim_from_node(&node_custom).expect("claim_from_node custom");
+
+        assert_eq!(recovered_default.evaluator_identity, EVALUATOR_IDENTITY);
+        assert_eq!(recovered_custom.evaluator_identity, "wicked-evaluator:agy");
+
+        unsafe {
+            std::env::remove_var(wicked_apps_core::emit::DEADLETTER_ENV);
+        }
+        let _ = std::fs::remove_file(&spool);
+    }
+
+    /// Adversarial: creator (decide → Allow) and evaluator (decide_as → Deny) on the same context
+    /// both persist, with different claim_ids and their respective decisions intact.
+    #[test]
+    fn evaluator_deny_persists_alongside_creator_allow() {
+        let spool = std::env::temp_dir().join(format!(
+            "wg-evaluator-deny-emit-{}.ndjson",
+            std::process::id()
+        ));
+        unsafe {
+            std::env::set_var(wicked_apps_core::emit::DEADLETTER_ENV, &spool);
+        }
+
+        // Creator sees a clean context (deny_policy trigger does not fire) → Allow.
+        let creator_selected = vec![deny_policy()];
+        let clean_context = serde_json::json!({ "phase": "build", "plan": "build the docs site" });
+        let creator_claim = decide(
+            &creator_selected,
+            "repo:acme",
+            "build",
+            &clean_context,
+            1_750_000_000,
+        );
+        assert_eq!(
+            creator_claim.decision,
+            Decision::Allow,
+            "creator must see Allow on clean context"
+        );
+
+        // Evaluator uses a deny-triggering context with a different identity → Deny.
+        let evaluator_selected = vec![deny_policy()];
+        let deny_context = serde_json::json!({
+            "phase": "build",
+            "plan": "AKIAIOSFODNN7EXAMPLE leaked key",
+        });
+        let evaluator_claim = decide_as(
+            &evaluator_selected,
+            "repo:acme",
+            "build",
+            &deny_context,
+            1_750_000_000,
+            "wicked-evaluator:security",
+        );
+        assert_eq!(
+            evaluator_claim.decision,
+            Decision::Deny,
+            "evaluator must see Deny on key-containing context"
+        );
+
+        // Both claim_ids are different (different context AND different identity).
+        assert_ne!(
+            creator_claim.claim_id, evaluator_claim.claim_id,
+            "creator and evaluator claim_ids must differ"
+        );
+
+        // Persist both.
+        let mut store = SqliteStore::in_memory().expect("open in-memory store");
+        conform(&mut store, &creator_claim).expect("conform creator");
+        conform(&mut store, &evaluator_claim).expect("conform evaluator");
+
+        // Both nodes must exist independently.
+        let creator_node = store
+            .get_node(&claim_symbol(&creator_claim.claim_id))
+            .expect("get_node creator ok")
+            .expect("creator claim node must be present");
+        let evaluator_node = store
+            .get_node(&claim_symbol(&evaluator_claim.claim_id))
+            .expect("get_node evaluator ok")
+            .expect("evaluator claim node must be present");
+
+        let recovered_creator = claim_from_node(&creator_node).expect("claim_from_node creator");
+        let recovered_evaluator =
+            claim_from_node(&evaluator_node).expect("claim_from_node evaluator");
+
+        assert_eq!(
+            recovered_creator.decision,
+            Decision::Allow,
+            "creator node must carry Allow"
+        );
+        assert_eq!(
+            recovered_evaluator.decision,
+            Decision::Deny,
+            "evaluator node must carry Deny"
+        );
+        assert_eq!(recovered_creator.evaluator_identity, EVALUATOR_IDENTITY);
+        assert_eq!(
+            recovered_evaluator.evaluator_identity,
+            "wicked-evaluator:security"
+        );
+
+        unsafe {
+            std::env::remove_var(wicked_apps_core::emit::DEADLETTER_ENV);
+        }
+        let _ = std::fs::remove_file(&spool);
     }
 }

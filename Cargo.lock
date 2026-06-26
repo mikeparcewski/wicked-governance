@@ -1490,9 +1490,9 @@ dependencies = [
 
 [[package]]
 name = "wicked-apps-core"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "838e2ad60bb2894bf0e03c17e77c9d3293d8a2b1efcb207c4f1051e1f5e307e4"
+checksum = "cca2e517379f632cbf9bb6c10e076e123a2fc17a9430ce2f6097db0077139bc2"
 dependencies = [
  "anyhow",
  "serde",
@@ -1542,7 +1542,7 @@ dependencies = [
 
 [[package]]
 name = "wicked-governance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "regex",

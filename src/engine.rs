@@ -14,8 +14,10 @@
 //!
 //! Divergence from the prototype (faithful, documented): `evaluated_at` is Unix-seconds (`i64`, the
 //! `wicked_apps_core::ConformanceClaim` field type) rather than the prototype's ISO-8601 string; the claim
-//! id is a sha256 of `(scope, phase, decision, evaluated_context_ref)` — the same re-derivable
-//! recipe as decide.mjs, but full 64-hex (no slice) for collision headroom.
+//! id is a sha256 of `(scope, phase, decision, evaluated_context_ref, evaluator_identity)` — the
+//! same re-derivable recipe as decide.mjs, but full 64-hex (no slice) for collision headroom, and
+//! extended with `evaluator_identity` so different evaluators on the same context produce different
+//! claim_ids (evaluator≠creator pattern).
 
 use sha2::{Digest, Sha256};
 use wicked_apps_core::{
@@ -127,18 +129,23 @@ fn by_precedence(a: &Policy, b: &Policy) -> std::cmp::Ordering {
         .then_with(|| a.id.cmp(&b.id))
 }
 
-/// Derive a [`ConformanceClaim`] from the selected policies + context. DETERMINISTIC, NO model:
-/// same inputs ⇒ same claim (re-derivable, attestable — ADR-0003).
+/// Derive a [`ConformanceClaim`] from the selected policies + context using a custom evaluator
+/// identity. DETERMINISTIC, NO model: same inputs ⇒ same claim (re-derivable, attestable —
+/// ADR-0003).
+///
+/// The `evaluator_identity` is included in the claim_id seed so two evaluators on the same
+/// context produce DIFFERENT claim_ids and don't overwrite each other in the store.
 ///
 /// Decision rule (deny DOMINATES): if any FIRED policy is [`Effect::Deny`] ⇒ [`Decision::Deny`];
 /// else union the obligations of every fired [`Effect::AllowWithConditions`] ⇒
 /// [`Decision::AllowWithConditions`] when non-empty; else [`Decision::Allow`].
-pub fn decide(
+pub fn decide_as(
     selected: &[Policy],
     scope: &str,
     phase: &str,
     context: &serde_json::Value,
     evaluated_at: i64,
+    evaluator_identity: &str,
 ) -> ConformanceClaim {
     let context_json = canonical_context(context);
 
@@ -183,13 +190,15 @@ pub fn decide(
 
     let evaluated_context_ref = context_ref(&context_json);
 
-    // Reproducible claim id: sha256 of (scope, phase, decision, evaluated_context_ref). Same inputs
-    // ⇒ same id — no random/uuid on the decision path (keeps the whole claim re-derivable).
+    // Reproducible claim id: sha256 of (scope, phase, decision, evaluated_context_ref,
+    // evaluator_identity). Including evaluator_identity ensures two evaluators on the same context
+    // produce different claim_ids and don't overwrite each other in the store.
     let id_seed = serde_json::json!({
         "scope": scope,
         "phase": phase,
         "decision": decision,
         "evaluated_context_ref": evaluated_context_ref,
+        "evaluator_identity": evaluator_identity,
     });
     let claim_id = format!(
         "{:x}",
@@ -209,9 +218,34 @@ pub fn decide(
         obligations,
         evaluated_context_ref,
         criteria,
-        evaluator_identity: EVALUATOR_IDENTITY.to_string(),
+        evaluator_identity: evaluator_identity.to_string(),
         evaluated_at,
     }
+}
+
+/// Derive a [`ConformanceClaim`] from the selected policies + context. DETERMINISTIC, NO model:
+/// same inputs ⇒ same claim (re-derivable, attestable — ADR-0003).
+///
+/// This is a thin wrapper around [`decide_as`] that stamps the canonical [`EVALUATOR_IDENTITY`].
+///
+/// Decision rule (deny DOMINATES): if any FIRED policy is [`Effect::Deny`] ⇒ [`Decision::Deny`];
+/// else union the obligations of every fired [`Effect::AllowWithConditions`] ⇒
+/// [`Decision::AllowWithConditions`] when non-empty; else [`Decision::Allow`].
+pub fn decide(
+    selected: &[Policy],
+    scope: &str,
+    phase: &str,
+    context: &serde_json::Value,
+    evaluated_at: i64,
+) -> ConformanceClaim {
+    decide_as(
+        selected,
+        scope,
+        phase,
+        context,
+        evaluated_at,
+        EVALUATOR_IDENTITY,
+    )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
