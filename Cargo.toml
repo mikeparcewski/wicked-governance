@@ -7,7 +7,8 @@ readme = "README.md"
 repository = "https://github.com/mikeparcewski/wicked-governance"
 keywords = ["wicked", "agents", "governance", "policy", "ai"]
 categories = ["development-tools"]
-description = "Semantic governance on the shared wicked-estate store — deterministic policy evaluation (deny-dominates, no model on the hot path) + conformance recorded as estate nodes."
+description = "DEPRECATED: superseded by wicked-estate v0.13+. See https://github.com/mikeparcewski/wicked-estate"
+publish = false
 
 [dependencies]
 wicked-apps-core = "0.2.0"
